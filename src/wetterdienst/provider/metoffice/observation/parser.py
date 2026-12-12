@@ -324,7 +324,8 @@ def climatological_days(
 
     A column in ``night_only`` is never reported in the ``day`` half, so its 12 hour day needs the ``night`` row alone
     (the extreme of both where a ``day`` row has a value). A day whose rows are all an `NA` is the null with its text,
-    as `parse_values` gives it.
+    as `parse_values` gives it, but only where every window the day needs is present as an `NA`: an `NA` in one
+    half beside a blank in the other is the second return, like a day with only one half (GH-4747).
 
     Returns:
         The days as ``(timestamp, parameter, value, quality_flags)``, and the days left out as ``(parameter,
@@ -390,14 +391,26 @@ def climatological_days(
     left_out = wide.filter(pl.col("value").is_null()).select("parameter", "timestamp")
 
     # a day whose every report is an `NA` has no value to build, and keeps the null with its text; a report with
-    # neither value nor `NA` is a blank, which is dropped
+    # neither value nor `NA` is a blank, which is dropped. But an `NA` in only some of the windows a day needs
+    # is no known-missing day: the window that is blank was not reported at all, so the day is incomplete and
+    # left out, as a day with a value in one half and an `NA` in the other already is. The evening row of a
+    # grass minimum is `NA` by construction, so its day needs the night row's `NA` (or a 24 hour row's), not
+    # the evening's alone (GH-4747).
     absent = (
         rows.filter(pl.col("value").is_null() & pl.col("sentinel").is_not_null())
         .group_by("parameter", "timestamp")
-        .agg(pl.col("value").first(), pl.col("quality_flags").first())
+        .agg(
+            pl.col("value").first(),
+            pl.col("quality_flags").first(),
+            pl.col("window").unique().alias("windows"),
+        )
         .join(wide.select("parameter", "timestamp"), on=["parameter", "timestamp"], how="anti")
-        .select("timestamp", "parameter", "value", "quality_flags")
     )
+    complete = pl.col("windows").list.contains(_WINDOW_24) | (
+        pl.col("windows").list.contains(_WINDOW_NIGHT) & (~needs_day | pl.col("windows").list.contains(_WINDOW_DAY))
+    )
+    left_out = pl.concat([left_out, absent.filter(~complete).select("parameter", "timestamp")])
+    absent = absent.filter(complete).select("timestamp", "parameter", "value", "quality_flags")
     days = pl.concat([days, absent.cast(days.schema)]).sort("parameter", "timestamp")
     return days, left_out.sort("parameter", "timestamp")
 

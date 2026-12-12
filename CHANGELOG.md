@@ -24,6 +24,10 @@ Types of changes:
 
 ### Fixed
 
+- `metoffice/observation`'s daily grass minimum (`temperature_air_min_0_05m`) no longer builds a day
+  from the evening row's `NA` alone when the night row is blank: such a day is incomplete and is told as
+  left out, not returned as a null with `raw:NA`. A day whose night row is `NA` (and, for the air
+  temperatures, a day whose two halves are both `NA`) keeps its null as before (GH-4747)
 - `metoffice/observation`'s daily `temperature_air_max_2m` and `temperature_air_min_2m` for 1 January
   after the latest MIDAS Open release (which has the 09-21Z row ending 21:00 on 31 December and not
   the 21-09Z row the next release brings) is now told as `window-not-closed`, not as

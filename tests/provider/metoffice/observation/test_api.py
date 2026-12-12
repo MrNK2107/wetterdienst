@@ -209,6 +209,65 @@ def test_a_column_that_is_never_reported_in_the_09_21z_half_is_built_from_the_ni
     assert left_out.rows() == [("min_grss_temp", dt.datetime(2000, 1, 2, tzinfo=UTC))]
 
 
+def test_a_grass_minimum_day_needs_its_night_row_not_the_evening_na_alone() -> None:
+    """The evening row of a grass minimum is `NA` by construction, so it alone is no day (GH-4747).
+
+    With the night row blank the day has no half the grass minimum is built from: it is incomplete and
+    left out, not a null kept with its text.
+    """
+    content = _badc(
+        b"Conventions,G,BADC-CSV,1\n",
+        "ob_end_time,ob_hour_count,met_domain_name,min_grss_temp,min_grss_temp_q",
+        b"2000-01-01 21:00:00,12,NCM,NA,NA\n2000-01-02 09:00:00,12,NCM,,\n",
+    )
+    rows = parse_window_rows(content, "ob_end_time", ["min_grss_temp"])
+    grass = frozenset({"min_grss_temp"})
+
+    days, left_out = climatological_days(rows, grass, grass)
+    assert days.is_empty()
+    assert left_out.rows() == [("min_grss_temp", dt.datetime(2000, 1, 2, tzinfo=UTC))]
+
+
+def test_a_grass_minimum_day_of_a_night_na_keeps_the_null_with_its_text() -> None:
+    """A night row of `NA` is the grass minimum's own half reported missing: the day keeps its null (GH-4747)."""
+    content = _badc(
+        b"Conventions,G,BADC-CSV,1\n",
+        "ob_end_time,ob_hour_count,met_domain_name,min_grss_temp,min_grss_temp_q",
+        b"2000-01-01 21:00:00,12,NCM,NA,NA\n2000-01-02 09:00:00,12,NCM,NA,NA\n",
+    )
+    rows = parse_window_rows(content, "ob_end_time", ["min_grss_temp"])
+    grass = frozenset({"min_grss_temp"})
+
+    days, left_out = climatological_days(rows, grass, grass)
+    assert days.select("timestamp", "value", "quality_flags").rows() == [
+        (dt.datetime(2000, 1, 2, tzinfo=UTC), None, "raw:NA")
+    ]
+    assert left_out.is_empty()
+
+
+def test_a_day_with_an_na_half_and_a_blank_half_is_left_out() -> None:
+    """One half `NA` and the other blank is an incomplete day, for a column that needs both halves (GH-4747)."""
+    days, left_out = _days(
+        b"2000-01-01 21:00:00,12,NCM,5.0,6,NA,NA\n2000-01-02 09:00:00,12,NCM,4.8,6,,6\n",
+    )
+    assert days.select("parameter", "timestamp", "value").rows() == [
+        ("max_air_temp", dt.datetime(2000, 1, 2, tzinfo=UTC), 5.0)
+    ]
+    assert left_out.rows() == [("min_air_temp", dt.datetime(2000, 1, 2, tzinfo=UTC))]
+
+
+def test_a_day_of_two_na_halves_keeps_the_null_with_its_text() -> None:
+    """Both halves `NA` is a day known missing: it keeps the null with its text, as a 24 hour `NA` does (GH-4747)."""
+    days, left_out = _days(
+        b"2000-01-01 21:00:00,12,NCM,NA,NA,NA,NA\n2000-01-02 09:00:00,12,NCM,NA,NA,NA,NA\n",
+    )
+    assert left_out.is_empty()
+    assert days.select("parameter", "timestamp", "value", "quality_flags").sort("parameter").rows() == [
+        ("max_air_temp", dt.datetime(2000, 1, 2, tzinfo=UTC), None, "raw:NA"),
+        ("min_air_temp", dt.datetime(2000, 1, 2, tzinfo=UTC), None, "raw:NA"),
+    ]
+
+
 def test_parse_values_drops_multiday_accumulations() -> None:
     """Rows whose period-count column isn't 1 are dropped (multi-day rain accumulations)."""
     content = _badc(
